@@ -616,12 +616,19 @@
             : cat
         ));
 
-      const deleteItem = (catId, itemId) =>
+      const deleteItem = (catId, itemId) => {
+        const item = categories.find(c => c.id === catId)?.items.find(i => i.id === itemId);
+        if (!item) return;
+        const message = `Supprimer « ${item.name} » de la liste du magasin ?\n\n`
+          + "Attention : vous le retirez de la liste des articles du magasin, pas seulement du panier."
+          + (item.checked ? "\nIl est actuellement dans le panier et en disparaîtra aussi." : "");
+        if (!window.confirm(message)) return;
         updateCategories(cats => cats.map(cat =>
           cat.id === catId
             ? { ...cat, items: cat.items.filter(i => i.id !== itemId) }
             : cat
         ));
+      };
 
       const addItem = () => {
         if (!newItemName.trim()) return;
