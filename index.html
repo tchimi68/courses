@@ -398,6 +398,7 @@
       const cartStoreOrderRef = useRef({});
       useEffect(() => { cartStoreOrderRef.current = cartStoreOrder; }, [cartStoreOrder]);
       const allCheckedRef = useRef([]);
+      const getOrderedCartItemsRef = useRef(null);
       const [showClearConfirm, setShowClearConfirm] = useState(false);
 
       // ── HISTORIQUE (undo) ─────────────────────────────────────────────────
@@ -475,10 +476,10 @@
           const tgt = dropRef.current;
           if (tgt && !(tgt.catId === src.catId && String(tgt.beforeItemId) === String(src.itemId))) {
             if (src.isCartDrag) {
-              if (tgt.storeId && tgt.storeId === src.storeId) {
+              if (tgt.storeId && tgt.storeId === src.storeId && tgt.catId === src.catId) {
                 setCartStoreOrder(order => {
                   const storeItems = allCheckedRef.current.filter(i => i.store === src.storeId);
-                  const currentOrder = (order[src.storeId] || storeItems.map(i => i.id)).map(String);
+                  const currentOrder = getOrderedCartItemsRef.current(storeItems, src.storeId).map(i => String(i.id));
                   const srcStrId = String(src.itemId);
                   const tgtStrId = tgt.beforeItemId != null ? String(tgt.beforeItemId) : null;
                   const srcIdx = currentOrder.indexOf(srcStrId);
@@ -689,18 +690,24 @@
       const totalChecked = allChecked.length;
       allCheckedRef.current = allChecked;
 
+      // Toujours groupé par catégorie, dans l'ordre de la liste. L'ordre manuel
+      // (drag) ne joue qu'à l'intérieur d'une catégorie ; un article absent de cet
+      // ordre se place juste après celui qui le précède dans la liste.
       const getOrderedCartItems = (items, storeId) => {
-        const order = cartStoreOrder[storeId];
-        if (!order || order.length === 0) return items;
-        const strOrder = order.map(String);
-        const sorted = [];
-        const remaining = [...items];
-        strOrder.forEach(id => {
-          const idx = remaining.findIndex(i => String(i.id) === id);
-          if (idx !== -1) { sorted.push(remaining[idx]); remaining.splice(idx, 1); }
+        const order = (cartStoreOrder[storeId] || []).map(String);
+        if (order.length === 0) return items;
+        const rank = i => order.indexOf(String(i.id));
+        const groups = new Map();
+        items.forEach(i => groups.set(i.catId, [...(groups.get(i.catId) || []), i]));
+        return [...groups.values()].flatMap(group => {
+          const result = group.filter(i => rank(i) !== -1).sort((a, b) => rank(a) - rank(b));
+          group.forEach((item, k) => {
+            if (rank(item) === -1) result.splice(k === 0 ? 0 : result.indexOf(group[k - 1]) + 1, 0, item);
+          });
+          return result;
         });
-        return [...sorted, ...remaining];
       };
+      getOrderedCartItemsRef.current = getOrderedCartItems;
 
       const cartByStore = STORES.map(s => ({
         ...s,
@@ -715,7 +722,7 @@
       );
 
       return (
-        <div style={{ minHeight:"100vh", background:"#ffffff", color:"#1a1a1a", fontFamily:"Georgia,serif", maxWidth:480, margin:"0 auto", paddingBottom:120 }}>
+        <div style={{ minHeight:"100vh", background: view === "cart" ? "#dff0d8" : "#ffffff", color:"#1a1a1a", fontFamily:"Georgia,serif", maxWidth:480, margin:"0 auto", paddingBottom:120 }}>
 
           {/* Ghost drag */}
           {ghostPos && (
@@ -729,7 +736,7 @@
           )}
 
           {/* ── HEADER ── */}
-          <div style={{ padding:"24px 20px 14px", borderBottom:"1px solid #e5e5e5", position:"sticky", top:0, background:"#ffffff", zIndex:10 }}>
+          <div style={{ padding:"24px 20px 14px", borderBottom:"1px solid #e5e5e5", position:"sticky", top:0, background: view === "cart" ? "#dff0d8" : "#ffffff", zIndex:10 }}>
             <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
               <div>
                 <div style={{ fontSize:11, letterSpacing:3, color:"#999", textTransform:"uppercase", marginBottom:3 }}>Liste de courses</div>
@@ -804,17 +811,17 @@
           {view === "cart" && (
             <div style={{ padding:"16px 20px" }}>
               {cartByStore.length === 0 ? (
-                <div style={{ textAlign:"center", color:"#aaa", marginTop:60 }}>Aucun article sélectionné.</div>
+                <div style={{ textAlign:"center", color:"#5f7358", marginTop:60 }}>Aucun article sélectionné.</div>
               ) : (
                 <>
                   {cartByStore.map(store => (
                     <div key={store.id} style={{ marginBottom:32 }}>
                       <div style={{ fontSize:15, color:store.color, marginBottom:12, borderBottom:`2px solid ${store.color}`, paddingBottom:8, display:"flex", justifyContent:"space-between" }}>
                         <span>{store.label}</span>
-                        <span style={{ color:"#aaa", fontSize:13 }}>{store.items.length} article{store.items.length > 1 ? "s" : ""}</span>
+                        <span style={{ color:"#5f7358", fontSize:13 }}>{store.items.length} article{store.items.length > 1 ? "s" : ""}</span>
                       </div>
                       {getOrderedCartItems(store.items, store.id).map(item => {
-                        const isBeforeTarget = dropTarget?.storeId === store.id && String(dropTarget?.beforeItemId) === String(item.id);
+                        const isBeforeTarget = dropTarget?.storeId === store.id && dropTarget?.catId === dragging?.catId && String(dropTarget?.beforeItemId) === String(item.id);
                         const isDraggingThis = dragging?.itemId === item.id;
                         return (
                         <div
@@ -824,25 +831,25 @@
                           data-store-id={item.store}
                           style={{
                             display:"flex", justifyContent:"space-between", alignItems:"center",
-                            padding:"10px 0", borderBottom:"1px solid #eeeeee", gap:12,
+                            padding:"10px 0", borderBottom:"1px solid #c3dcb9", gap:12,
                             borderTop: isBeforeTarget ? "2px solid #c8a96e" : "2px solid transparent",
                             opacity: isDraggingThis ? 0.3 : 1,
                           }}
                         >
                           <div
                             onPointerDown={e => startDrag(e, item.catId ?? "__custom__", item.id, item.name, true, item.store)}
-                            style={{ touchAction:"none", cursor:"grab", color:"#ccc", fontSize:16, flexShrink:0, userSelect:"none", padding:"2px 4px" }}
+                            style={{ touchAction:"none", cursor:"grab", color:"#8aa381", fontSize:16, flexShrink:0, userSelect:"none", padding:"2px 4px" }}
                           >⠿</div>
                           <div style={{ flex:1 }}>
                             <div style={{ fontSize:17 }}>{item.name}</div>
-                            {item.catLabel && <div style={{ fontSize:12, color:"#aaa", marginTop:2 }}>{item.catLabel}</div>}
+                            {item.catLabel && <div style={{ fontSize:12, color:"#5f7358", marginTop:2 }}>{item.catLabel}</div>}
                           </div>
                           <div style={{ display:"flex", alignItems:"center", gap:6, flexShrink:0 }}>
                             <button onClick={() => item.catId ? setItemQty(item.catId, item.id, (item.qty||1)-1) : setCustomQty(item.id, (item.qty||1)-1)}
-                              style={{ width:28, height:28, background:"#f5f5f5", border:"1px solid #e0e0e0", borderRadius:6, cursor:"pointer", fontSize:18, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center" }}>−</button>
+                              style={{ width:28, height:28, background:"#ffffff", border:"1px solid #b5d0aa", borderRadius:6, cursor:"pointer", fontSize:18, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center" }}>−</button>
                             <span style={{ fontSize:16, minWidth:22, textAlign:"center", fontFamily:"Georgia,serif" }}>{item.qty || 1}</span>
                             <button onClick={() => item.catId ? setItemQty(item.catId, item.id, (item.qty||1)+1) : setCustomQty(item.id, (item.qty||1)+1)}
-                              style={{ width:28, height:28, background:"#f5f5f5", border:"1px solid #e0e0e0", borderRadius:6, cursor:"pointer", fontSize:18, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center" }}>+</button>
+                              style={{ width:28, height:28, background:"#ffffff", border:"1px solid #b5d0aa", borderRadius:6, cursor:"pointer", fontSize:18, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center" }}>+</button>
                             <button onClick={() => item.catId ? toggleItem(item.catId, item.id) : removeCustomCartItem(item.id)} style={{ background:"none", border:"none", color:"#e53935", cursor:"pointer", fontSize:18, padding:"4px 6px" }}>✕</button>
                           </div>
                         </div>
@@ -855,12 +862,12 @@
                       <button onClick={clearCart} style={{ flex:1, padding:"12px", background:"#e53935", border:"none", color:"#fff", borderRadius:8, cursor:"pointer", fontFamily:"Georgia,serif", fontSize:15 }}>
                         Vider le panier
                       </button>
-                      <button onClick={() => setShowClearConfirm(false)} style={{ flex:1, padding:"12px", background:"transparent", border:"1px solid #e0e0e0", color:"#aaa", borderRadius:8, cursor:"pointer", fontFamily:"Georgia,serif", fontSize:15 }}>
+                      <button onClick={() => setShowClearConfirm(false)} style={{ flex:1, padding:"12px", background:"transparent", border:"1px solid #b5d0aa", color:"#5f7358", borderRadius:8, cursor:"pointer", fontFamily:"Georgia,serif", fontSize:15 }}>
                         Annuler
                       </button>
                     </div>
                   ) : (
-                    <button onClick={() => setShowClearConfirm(true)} style={{ width:"100%", marginTop:8, padding:"14px", background:"transparent", border:"1px solid #e0e0e0", color:"#aaa", borderRadius:8, cursor:"pointer", fontFamily:"Georgia,serif", fontSize:15 }}>
+                    <button onClick={() => setShowClearConfirm(true)} style={{ width:"100%", marginTop:8, padding:"14px", background:"transparent", border:"1px solid #b5d0aa", color:"#5f7358", borderRadius:8, cursor:"pointer", fontFamily:"Georgia,serif", fontSize:15 }}>
                       Vider le panier
                     </button>
                   )}
@@ -868,8 +875,8 @@
               )}
 
               {/* Ajout libre dans le panier */}
-              <div style={{ marginTop:32, borderTop:"1px solid #e5e5e5", paddingTop:20 }}>
-                <div style={{ fontSize:11, letterSpacing:2, color:"#aaa", textTransform:"uppercase", marginBottom:10 }}>Ajouter un article</div>
+              <div style={{ marginTop:32, borderTop:"1px solid #b5d0aa", paddingTop:20 }}>
+                <div style={{ fontSize:11, letterSpacing:2, color:"#5f7358", textTransform:"uppercase", marginBottom:10 }}>Ajouter un article</div>
                 <div style={{ display:"flex", gap:8, marginBottom:8 }}>
                   <input
                     ref={customInputRef}
@@ -877,7 +884,7 @@
                     onChange={e => setCustomName(e.target.value)}
                     onKeyDown={e => e.key === "Enter" && addCustomCartItem()}
                     placeholder="Ex : Tabasco, Chips..."
-                    style={{ flex:1, background:"#f5f5f5", border:"1px solid #e0e0e0", borderRadius:8, padding:"10px 12px", color:"#1a1a1a", fontFamily:"Georgia,serif", fontSize:16, outline:"none" }}
+                    style={{ flex:1, background:"#ffffff", border:"1px solid #b5d0aa", borderRadius:8, padding:"10px 12px", color:"#1a1a1a", fontFamily:"Georgia,serif", fontSize:16, outline:"none" }}
                   />
                   <button onClick={addCustomCartItem} style={{ background:"#c8a96e", border:"none", borderRadius:8, padding:"10px 16px", color:"#ffffff", cursor:"pointer", fontSize:20, fontWeight:"bold" }}>+</button>
                 </div>
